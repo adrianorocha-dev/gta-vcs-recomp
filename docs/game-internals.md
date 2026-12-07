@@ -2628,6 +2628,23 @@ timing at 60 fps; independent timing at 60 / 144 fps got through, by luck (below
 - **The scopes read the left stick** (FUN_00297CB8; modes 7 sniper / laser sniper, 8 rocket launcher): pushed up
   (y < 0) the pitch +0x78 rises (looks up), right (x > 0) the heading +0x7C falls (turns right) - the same way round
   as the follow camera's right stick on +0x78 / +0x7C. Rifles and the other guns lock on (mode 11, state 0x16).
+- **Cheat codes** (2026-12-07, for Modern controls; read with tools/mipsdis.py from the ELF, from the code that
+  references the GXT keys CHEAT1..CHEAT7, the "cheat activated" texts). **FUN_002850D8(CPad *)** is the feeder: once a
+  frame CGame::Process (FUN_003BA8D8, the call at 0x3BAA8C) calls FUN_002850B0, which passes it pad 0
+  (FUN_002852A8(0)). For each of ten buttons newly pressed (the NewState field set and the OldState, 0x30 later, zero)
+  it calls the checker with a letter: `T` +0x28 Triangle, `C` +0x2C Circle, `X` +0x2A Cross, `S` +0x26 Square, `1`
+  +0x0A L1, `2` +0x0E R1, and `U` `D` `L` `R` from the D-pad getters FUN_00287490 / 4E0 / 530 / 580 (+0x12..+0x18, or
+  +0x1A..+0x20 while the word at 0x487A5C is set). Nothing else counts: no L2 / R2 / L3 / R3 / Start / Select (the
+  PSP's buttons). **FUN_00283C60(CPad *, s8 letter)** is the checker: it shifts the pad's 12-byte list at +0xA5..+0xB0
+  (newest first), stores the letter at +0xA5, does nothing more while `*(0x48F820)` +0x1C is set, then compares the
+  list with each code's string through FUN_00283B20 (0 on a match); on a match it writes 0x20 to +0xA5 (so the code
+  cannot fire twice) and calls the code's handler (0x2813F0..0x283608; they take no arguments). The strings (from
+  0x481A70, newest press first) are lightly hidden: byte i = letter + k[i], k = 2, 5, 10, 1, 7, 6, 10, 11, 7, 9, 3, 8
+  (FUN_00283B20's jump table at 0x4B0A90). The handler of up, down, left, right, Circle, Circle, L1, R1 (0x281C20)
+  writes ped +0x4E4 (health) and the vehicle's +0x27C; the one of up, down, left, right, Square, Square, L1, R1
+  (0x2827C8) ped +0x4E8 (armour). Modern controls (vcs_modern.cpp) hand the feeder a copy of pad 0 at guest 0x68000
+  with these ten fields as Classic's button map would set them, so codes keep the PS2's positions; the copy keeps its
+  own list.
 
 ### 12b. The camera and the mouse (2026-10-29)
 
@@ -3081,7 +3098,8 @@ probes in the game (rig, `worlddetail`).
 - After dying (hospital respawn, clock jumps to ~01:25) the world around the hospital was not drawn for ~40 s,
   only lights (autodrive soak 2026-10-23) - streaming or rendering, to find out (milestone 2).
 - Mission-passed flags (storyline globals) - for reaching late-game states.
-- Cheat handlers (weapons, health, vehicles, weather) - the script commands cover these for now.
+- Cheat handlers (weapons, health, vehicles, weather) - the script commands cover these for now; how codes are typed
+  and checked is in 12a ("Cheat codes").
 - Collision: VU0 program 0 (section 6c), collision streaming - the fall-through bug.
 - Vehicle against vehicle at shorter frames (11h): the same hit pushes a parked van at 30 fps and turns it at 60 (the
   impulse spread over two frames, the torque's sign reversed), and the ramming truck's AI brakes to a stop at 30 but

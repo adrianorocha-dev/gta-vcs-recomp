@@ -1582,7 +1582,7 @@ left / right, a bike's RB straight ahead), **B for back in the menus**, the scop
 the get-in animation counting in the car, the reload animation. Optimised for the Steam Deck's controller, working on
 any PS / Xbox pad.
 
-- **One translation layer, no game hooks**: the gamepad is read into a DualShock 2 report by what Vic is doing (on
+- **One translation layer** (one game hook, for cheat codes - below): the gamepad is read into a DualShock 2 report by what Vic is doing (on
   foot, driving, flying, getting in / out, the pause menu, its map, the game holding the controls), from ped state,
   vehicle class and the frontend. The game sees PS2 buttons as ever; Classic is the old code path untouched. The
   analog pedals are the game's own pressure-sensitive buttons (report mode 0x79): only the runtime's pad stub had to
@@ -1597,5 +1597,12 @@ any PS / Xbox pad.
 - **Back grips stand in for a button, gyro aim is opt-in** (the user's environment: the Deck's controller seen
   directly by SDL from the distrobox). Grip defaults L4 = L3, R4 = R3 (stick clicks are awkward on the Deck); gyro off
   by default until the user has tried its direction and speed.
+- **Cheat codes keep the PS2's button positions under Modern** (the user's ask: codes working "as the original PS2
+  ones"). Under Modern the game's code checker saw Modern's buttons: D-pad left / right never reached it on foot, and
+  Modern's own presses (a reload's Circle, the R1 / L3 that raise the gun) could land in a code. Of the options weighed
+  (a held chord giving the PS2 layout, a host-side matcher writing the game's code list, a code book in the menus), the
+  user chose the shadow pad: the one game hook of the scheme - the code feeder (FUN_002850D8) is handed a copy of pad 0
+  whose ten code buttons are Classic's map of the gamepad (game-internals.md 12a "Cheat codes"). The game's own
+  checker, handlers and message run unchanged; Classic never takes the hook's path; `VCS_MODERN_CHEATS=0` removes it.
 - Keyboard and mouse unchanged; **Quit game** added to the settings menu's bottom row (pressed twice), the user's ask
   for a quit option "in one of the recomp menus".

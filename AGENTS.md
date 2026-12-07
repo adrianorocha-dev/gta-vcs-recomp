@@ -118,7 +118,8 @@ python tools/trainer_check.py [OUT] [--vehicles all]          # every trainer fe
 python tools/finale_check.py [OUT] [--story] [--full]         # Last Stand's end from the trainer: final cutscene, credits
 python tools/controls_check.py [OUT]                          # bindings, presets, reset, vibration, volume levels; menu screenshots
 python tools/modern_check.py [OUT]                            # Modern gamepad controls: each button by context, the
-                                                              # pedals' pressures, reload, scopes, grips / gyro, prompts
+                                                              # pedals' pressures, reload, scopes, grips / gyro, prompts,
+                                                              # cheat codes by the PS2's buttons
 python tools/hud_check.py [OUT]                               # HUD at the screen edges: radar left, centred text in the middle
 python tools/menu_check.py [OUT]                              # the pause menu: Escape / Enter, the mouse (hover, click, sliders,
                                                               # map drag), the gamepad as before

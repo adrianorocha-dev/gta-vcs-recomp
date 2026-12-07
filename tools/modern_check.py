@@ -11,7 +11,8 @@ left zooms, the gyro turns it. Driving: the pressure mode (0x79) and the pedals'
 half-pulled RT accelerating slower than a full one, LT braking, A / RB / X / B as handbrake / shoot / look left / right, a
 trigger held from the car onto the street dead until let go, RT pulled while Vic gets in accelerating once he sits. A
 bike: RB fires. A helicopter: RT climbs, LB turns. The pause menu: B is Triangle (back); its map: LT / RT as L1 / R1. The
-button prompts: Modern's buttons. A hidden run from the rig's card copy (never the player's card).
+button prompts: Modern's buttons. Cheat codes: typed by the PS2's buttons (Classic's) on foot and driving, the game's
+own code list left alone; Classic as before. A hidden run from the rig's card copy (never the player's card).
 OUT: build/modern/<date-time>.
 """
 import argparse
@@ -31,6 +32,7 @@ PED_SLOT, PED_TARGET, PED_WEAPONS = 0x789, 0x820, 0x574
 CAM = 0x6F44D0 + 0x70      # Cams[0]; the active one: Check.acam (+0 mode, +0x78 pitch, +0x7C heading)
 ZOOM = 0x487E2C            # the FOV a zooming scope eases toward
 CLOCK = 0x4CD104           # CTimer ms
+SHADOW_PAD = 0x68000       # the copy of CPad 0 the cheat code checker sees under Modern (+0xA5: its code list)
 
 
 class Check:
@@ -458,6 +460,56 @@ class Check:
             self.tap("b")
             time.sleep(1.0)
 
+    # ---- cheat codes: the PS2's button positions (Classic's map), Modern's buttons kept out ----
+    def code(self, buttons):
+        for b in buttons:
+            self.tap(b)
+        time.sleep(0.8)
+
+    def cheats(self):
+        g = self.g
+        S = rig.Scm
+        g.scm(S.op(0x0216, S.PLAYER, S.f(575.0), S.f(175.0), S.f(-100.0)))  # out of any car
+        time.sleep(1.5)
+        g.teleport(575.0, 175.0, -100.0, 0.0)
+        time.sleep(2.0)
+        ped = self.ped()
+        # the armour code (up, down, left, right, square, square, L1, R1) by Classic's buttons: X is Square, LB / RB L1 / R1
+        armour_code = ["up", "down", "left", "right", "x", "x", "lb", "rb"]
+        g.cmd("pokef 0x%x 0" % (ped + 0x4E8))
+        time.sleep(0.3)
+        list0 = g.peek(PAD0 + 0xA5, 12)
+        self.code(armour_code)
+        armour = g.peekf(ped + 0x4E8, 1)[0]
+        shadow, list1 = g.peek(SHADOW_PAD + 0xA5, 1)[0], g.peek(PAD0 + 0xA5, 12)
+        self.ok("a cheat code on foot by the PS2's buttons (armour)", self.modern().get("ctx") == "foot" and armour > 0 and shadow == 0x20,
+                "%s armour %.0f, the checker's copy of the pad matched: %s" % (self.modern(), armour, shadow == 0x20))
+        self.ok("... Modern's buttons never reach the game's own code list", list0 == list1, "%s -> %s" % (list0.hex(), list1.hex()))
+
+        # the health code (up, down, left, right, circle, circle, L1, R1) in a car: B is Circle; it mends the car too
+        g.spawn_car(211)
+        time.sleep(2.5)
+        veh = self.vehicle()
+        g.cmd("pokef 0x%x 400" % (veh + 0x27C))
+        time.sleep(0.3)
+        self.code(["up", "down", "left", "right", "b", "b", "lb", "rb"])
+        vhealth = g.peekf(veh + 0x27C, 1)[0]
+        self.ok("a cheat code driving by the PS2's buttons (health: the car mended)", self.modern().get("ctx") == "drive" and vhealth > 900,
+                "%s car health 400 -> %.0f" % (self.modern(), vhealth))
+        g.scm(S.op(0x0216, S.PLAYER, S.f(575.0), S.f(175.0), S.f(-100.0)))
+        time.sleep(1.5)
+
+        # Classic: the game's own pad and list, as before
+        self.setting("pad.scheme", 0)
+        time.sleep(0.5)
+        g.cmd("pokef 0x%x 0" % (ped + 0x4E8))
+        time.sleep(0.3)
+        self.code(armour_code)
+        armour = g.peekf(ped + 0x4E8, 1)[0]
+        newest = g.peek(PAD0 + 0xA5, 1)[0]
+        self.ok("Classic: the code through the game's own pad", armour > 0 and newest == 0x20, "armour %.0f, its list matched: %s" % (armour, newest == 0x20))
+        self.setting("pad.scheme", 1)
+
     def run(self):
         g = self.g = rig.Game.start(save=rig.default_save(), name="modern_check", port=self.port,
                                     data_dir=os.path.join(ROOT, "build", "modern", "data"),
@@ -473,7 +525,7 @@ class Check:
             log = open(g.log_path, errors="replace").read()
             self.ok("the game asked for button pressures", "[pad] the game entered pressure mode" in log)
             g.cmd("gamepad on")
-            for part in (self.foot, self.scope, self.drive, self.enter, self.bike, self.air, self.prompts, self.map):
+            for part in (self.foot, self.scope, self.drive, self.enter, self.bike, self.air, self.prompts, self.map, self.cheats):
                 try:
                     part()
                 except Exception as e:  # one part failing still runs the others

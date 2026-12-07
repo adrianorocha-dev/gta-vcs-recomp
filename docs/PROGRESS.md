@@ -994,7 +994,9 @@ dropped on uploads (lazy render-target patching).
   with the game's animation, analog pedals through the DualShock 2's pressure mode, A handbrake, Trilogy-style drive-bys,
   aircraft on the triggers and bumpers, the scopes on the right stick with left-stick zoom, B back in the pause menu,
   triggers on the map, prompts with Modern's buttons; back grips as buttons and gyro aim (Gamepad page, either scheme);
-  Quit game in the settings menu. `tools/modern_check.py`: 37/37 (Steam Deck, Linux, quick build). Not checked on the
+  Quit game in the settings menu; cheat codes typed with the PS2's buttons in Classic's places under Modern too (the
+  game's code checker fed a copy of pad 0, game-internals.md 12a). `tools/modern_check.py`: 41/41 (Steam Deck, Linux,
+  ThinLTO). Not checked on the
   hardware by the tool: the gyro's direction and the grips (injected; the Deck's real sensor and grips were seen by SDL:
   "Steam Deck Controller", 4 paddles, gyro).
 
@@ -1172,6 +1174,7 @@ Python scripts still usable on their own. docs/LAUNCHER.md has the whole of it; 
 | `VCS_GAME_VOLUME=0` | Audio > Music / Sound effects leave the game's own levels alone (no setter hooks, no sync; the reference) |
 | `VCS_CARCAM=0` | the hook on the camera behind a vehicle not installed: the mouse moves the right stick there, as before 2026-11-03; Car camera return does nothing |
 | `VCS_FOOT_WALL=0` | on foot the mouse's turn does not ask the camera's update for the pull-in at walls: the camera stands at a wall's edge while its heading turns on, as before 2026-11-11 |
+| `VCS_MODERN_CHEATS=0` | Modern controls: the game's cheat code checker sees Modern's buttons (by default it sees Classic's map of the gamepad, so codes keep the PS2's positions) |
 | `VCS_MODERN_RELOAD_KICK=<frames>` | Modern's reload: frames the fire button is held for the game's reload animation (3; 0: no animation) |
 | `VCS_AIM_REARM=<up>,<stood>` | free aim after a reload: frames R1 is let up before aiming again (2; 0: Vic stays standing as before), frames he stood first (3) |
 | `VCS_PAD_SCHEME=0/1` | the control scheme for one run (Classic / Modern) |

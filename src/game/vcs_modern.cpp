@@ -5,6 +5,7 @@
 #include "game/vcs_aim.h"
 #include "game/vcs_frontend.h"
 #include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
 #include "runtime/ps2_control.h"
 #include "settings/settings.h"
 
@@ -275,9 +276,60 @@ namespace vcs::modern
             }();
             return n;
         }
+
+        // ---- cheat codes (game-internals.md 12a "Cheat codes") ----
+        // FUN_002850D8(CPad *): once a frame (CGame::Process, through FUN_002850B0 with pad 0) it hands each new press of
+        // a code button to the checker FUN_00283C60, which keeps the last 12 in the pad (+0xA5) and runs the code they
+        // spell. Under Modern it is handed a copy of pad 0 instead (kShadowPad), its code buttons as Classic would have
+        // pressed them; the copy keeps a list of its own, and pad 0's stops growing.
+        constexpr uint32_t kCheatFeeder = 0x002850D8u;
+        // guest memory: the EE kernel's area below the game, unused (all zero in play: the copy's list starts empty;
+        // free aim has 0x60000, the prompts' glyph table 0x61000)
+        constexpr uint32_t kShadowPad = 0x00068000u;
+        constexpr uint32_t kPadSize = 0xD4u, kCodeList = 0xA5u, kCodeListEnd = 0xB1u, kOldState = 0x30u;
+        struct CodeField
+        {
+            uint32_t at;   // NewState field (s16); OldState kOldState later
+            uint16_t mask; // its button
+        };
+        // the buttons the feeder reads: L1, R1, the D-pad (+0x12.. or, with the global at 0x487A5C set, +0x1A..: both
+        // filled), Square, Triangle, Cross, Circle
+        constexpr CodeField kCodeFields[] = {{0x0A, kL1},   {0x0E, kR1},     {0x12, kUp},       {0x14, kDown},
+                                             {0x16, kLeft}, {0x18, kRight},  {0x1A, kUp},       {0x1C, kDown},
+                                             {0x1E, kLeft}, {0x20, kRight},  {0x26, kSquare},   {0x28, kTriangle},
+                                             {0x2A, kCross}, {0x2C, kCircle}};
+        PS2Runtime::RecompiledFunction g_origCheatFeeder = nullptr;
+        std::atomic<uint32_t> g_cheatButtons{0}; // the last read's (setCheatButtons)
+        uint16_t g_cheatPrev = 0;                // the buttons the feeder saw last frame (game thread)
+
+        void wr16(uint32_t a, uint16_t v) { std::memcpy(g_rdram + (a & kRamMask), &v, 2); }
+
+        PS2_GUEST_CC void cheatFeeder(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (g_on.load(std::memory_order_relaxed) && GPR_U32(ctx, 4) == kPad0)
+            {
+                uint8_t *shadow = g_rdram + kShadowPad;
+                const uint8_t *pad = g_rdram + kPad0;
+                std::memcpy(shadow, pad, kCodeList);
+                std::memcpy(shadow + kCodeListEnd, pad + kCodeListEnd, kPadSize - kCodeListEnd);
+                const uint16_t now = static_cast<uint16_t>(g_cheatButtons.load(std::memory_order_relaxed));
+                for (const CodeField &f : kCodeFields)
+                {
+                    wr16(kShadowPad + f.at, (now & f.mask) ? 255 : 0);
+                    wr16(kShadowPad + f.at + kOldState, (g_cheatPrev & f.mask) ? 255 : 0);
+                }
+                g_cheatPrev = now;
+                SET_GPR_U32(ctx, 4, kShadowPad);
+            }
+            else
+                g_cheatPrev = 0;
+            g_origCheatFeeder(rdram, ctx, runtime);
+        }
     }
 
     bool enabled() { return g_on.load(std::memory_order_relaxed); }
+
+    void setCheatButtons(uint16_t classic) { g_cheatButtons.store(classic, std::memory_order_relaxed); }
 
     const char *promptButton(int where, uint16_t ps2)
     {
@@ -504,6 +556,10 @@ namespace vcs::modern
     void install(PS2Runtime &runtime)
     {
         g_rdram = runtime.memory().getRDRAM();
+        if (const char *e = std::getenv("VCS_MODERN_CHEATS"); e && e[0] == '0')
+            std::fprintf(stderr, "[modern] cheat codes: the game's pad (VCS_MODERN_CHEATS=0)\n");
+        else if ((g_origCheatFeeder = runtime.lookupFunction(kCheatFeeder)))
+            runtime.replaceFunction(kCheatFeeder, &cheatFeeder);
         // modern -> ok scheme= ctx= aim= (tests)
         ps2control::addCommand("modern", [](const std::string &, ps2control::Reply reply) {
             char buf[160];

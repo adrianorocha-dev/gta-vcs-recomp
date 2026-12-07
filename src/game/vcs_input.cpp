@@ -395,6 +395,7 @@ namespace vcs::input
                 m = g_map;
             }
             uint16_t buttons = 0;
+            uint16_t classicButtons = 0, keyButtons = 0; // the gamepad as Classic maps it; the keyboard's bindings
             float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
             const bool physical = ps2control::physicalInputOn();
             // the free camera has the controls (and the mouse, takeFreeCameraInput): the game gets a pad left alone
@@ -417,13 +418,16 @@ namespace vcs::input
                     padUsed = padButton(static_cast<GamepadButton>(b));
                 for (int a = 0; a < AXIS_COUNT && !padUsed; ++a)
                     padUsed = std::fabs(padAxis(static_cast<GamepadAxis>(a))) > 0.5f;
+                // the gamepad's buttons by the Gamepad page's map: what the game gets under Classic, what its cheat
+                // codes are checked against under Modern too (modern::setCheatButtons)
+                for (size_t i = 0; i < kControlCount; ++i)
+                    if (kControls[i].target == Target::Button && padSource(m.pad[i], m.trigger))
+                        classicButtons |= kControls[i].mask;
                 if (!modernOn)
-                    for (size_t i = 0; i < kControlCount; ++i)
-                        if (kControls[i].target == Target::Button && padSource(m.pad[i], m.trigger))
-                        {
-                            buttons |= kControls[i].mask;
-                            padR1 = padR1 || kControls[i].mask == kR1;
-                        }
+                {
+                    buttons |= classicButtons;
+                    padR1 = (classicButtons & kR1) != 0;
+                }
                 lx = padAxis(AXIS_LEFT_X);
                 ly = padAxis(AXIS_LEFT_Y);
                 rx = padAxis(AXIS_RIGHT_X);
@@ -511,6 +515,7 @@ namespace vcs::input
                 if (c.target == Target::Button)
                 {
                     buttons |= c.mask;
+                    keyButtons |= c.mask;
                     keyR1 = keyR1 || (c.mask == kR1 && !c.driving);
                     keyCircle = keyCircle || c.mask == kCircle;
                 }
@@ -532,6 +537,8 @@ namespace vcs::input
                     ly *= m.walk / mag;
                 }
             }
+            if (modernOn)
+                modern::setCheatButtons(classicButtons | keyButtons);
             // the pause menu: Enter / Escape as Cross / Triangle, the mouse's steps and clicks (game/vcs_frontend.h);
             // what the player presses meanwhile takes over
             buttons |= frontend::padButtons(buttons, lx != 0.0f || ly != 0.0f || rx != 0.0f || ry != 0.0f, blocked);

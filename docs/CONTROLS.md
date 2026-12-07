@@ -69,7 +69,13 @@ The keyboard and mouse are unchanged.
   during the animation accelerates), and one pulled while he gets out, which counts on foot.
 - **Button prompts** (Enhancements > Button prompts, any but Original) show Modern's buttons: "hold LT to target",
   "RT to accelerate", B for the menu's back.
-- `python tools/modern_check.py` checks all of it (37 checks).
+- **Cheat codes** are typed with the PS2's buttons in Classic's places (Gamepad page's map: by default A Cross, B
+  Circle, X Square, Y Triangle, LB / RB L1 / R1, the D-pad), on foot or in a vehicle, as any list of the game's codes
+  gives them. The game's code checker sees only those (and the keyboard's bindings), never Modern's buttons, so a
+  reload or the gun raised again never lands in a code. Modern still acts on the presses meanwhile (D-pad left / right
+  change weapon on foot), as the PS2 does with its own. `VCS_MODERN_CHEATS=0`: the checker sees Modern's buttons, as
+  before.
+- `python tools/modern_check.py` checks all of it (41 checks).
 
 ## Back grips and gyro (Gamepad page, either scheme)
 

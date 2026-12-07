@@ -16,6 +16,7 @@
 //   door accelerates. Getting out, the same on foot (LT pulled as he climbs out aims).
 // - A button held from one of these into another does nothing in the new one until let go (the trigger that fired as
 //   Vic got into a car does not accelerate it), unless it means the same in both.
+// - Cheat codes: typed with the PS2 button positions (Classic's), on foot or in a vehicle (setCheatButtons).
 // The keyboard and mouse are left as they are. Classic (the default) is the Gamepad page's own button map.
 #pragma once
 
@@ -68,4 +69,11 @@ namespace vcs::modern
     // button `ps2` (the vcs_input masks) where a prompt shows it - `where` 0 on foot, 1 in a vehicle, 2 the pause menu,
     // 3 its map. nullptr: none does (the prompt keeps the PS2 button's usual place).
     const char *promptButton(int where, uint16_t ps2);
+
+    // Cheat codes under Modern (game-internals.md 12a "Cheat codes"): the game's code checker sees the gamepad as
+    // Classic would send it (the Gamepad page's button map) and the keyboard's bindings - never Modern's buttons, so
+    // the codes are typed with the PS2 button positions everywhere, and nothing Modern presses by itself (a reload, the
+    // gun raised again) lands in a code. Game thread, at each pad read while Modern is on: those buttons (the vcs_input
+    // masks, active high). VCS_MODERN_CHEATS=0: the checker sees the game's pad, as before.
+    void setCheatButtons(uint16_t classic);
 }
