@@ -10,6 +10,7 @@
 #include "game/vcs_carcam.h"
 #include "game/vcs_freecam.h"
 #include "game/vcs_frontend.h"
+#include "game/vcs_modern.h"
 #include "platform/platform.h"
 #include "ps2_runtime.h"
 #include "runtime/ps2_audio_out.h"
@@ -188,14 +189,20 @@ namespace vcs::input
             float deadzoneLeft = 0.12f, deadzoneRight = 0.12f, cameraScale = 1.0f, trigger = 0.3f;
             float vibration = 1.0f;
             float walk = 0.45f;
+            std::array<int, 4> grips{GAMEPAD_LEFT_STICK, GAMEPAD_RIGHT_STICK, kPadNone, kPadNone}; // L4 R4 L5 R5: as
+            bool gyro = false;       // gyro aim: free aim and the scopes turn with the gamepad
+            float gyroScale = 2.0f;  // aim turned per radian the gamepad turns
+            bool gyroInvertY = false;
         };
 
         std::mutex g_mapMutex;
         Map g_map;
+        std::atomic<int> g_grips[4] = {GAMEPAD_LEFT_STICK, GAMEPAD_RIGHT_STICK, kPadNone, kPadNone}; // Map::grips
         bool g_enabled = true; // VCS_INPUT_MAP
         std::atomic<bool> g_backgroundPause{false}; // game.background = Pause and the window is behind others
         std::atomic<uint64_t> g_lastReport{0};       // buttons | rx << 16 | ry << 24 | lx << 32 | ly << 40 ("padstate")
         std::atomic<uint32_t> g_reads{0};            // pad reads so far ("padstate")
+        std::atomic<uint32_t> g_lastPressure{0};     // mode | Cross pressure << 8 | Square pressure << 16 ("padstate")
         std::atomic<int> g_lastDevice{static_cast<int>(Device::Keyboard)}; // lastDevice()
 
         std::string keyId(const Control &c, int slot) { return std::string("keys.") + c.id + (slot ? "2" : ""); }
@@ -229,6 +236,14 @@ namespace vcs::input
             m.trigger = settings::value("pad.trigger") / 100.0f;
             m.vibration = settings::value("pad.vibration") / 100.0f;
             m.walk = settings::value("keys.walk_speed") / 100.0f;
+            static const char *const kGripKeys[4] = {"pad.grip_l4", "pad.grip_r4", "pad.grip_l5", "pad.grip_r5"};
+            for (int i = 0; i < 4; ++i)
+                m.grips[i] = settings::value(kGripKeys[i]);
+            m.gyro = settings::value("pad.gyro") != 0;
+            m.gyroScale = settings::value("pad.gyro_speed") / 100.0f;
+            m.gyroInvertY = settings::value("pad.gyro_invert_y") != 0;
+            for (int i = 0; i < 4; ++i)
+                g_grips[i].store(m.grips[i], std::memory_order_relaxed);
             std::lock_guard<std::mutex> lock(g_mapMutex);
             g_map = m;
         }
@@ -259,6 +274,8 @@ namespace vcs::input
             bool on = false;
             std::array<bool, GAMEPAD_BUTTON_COUNT> buttons{};
             std::array<float, AXIS_COUNT> axes{};
+            std::array<bool, 4> grips{};  // L4 R4 L5 R5
+            std::array<float, 3> gyro{};  // rad/s, as platform::gamepadGyro
         };
         std::mutex g_injectedPadMutex;
         InjectedPad g_injectedPad;
@@ -269,15 +286,35 @@ namespace vcs::input
             return g_injectedPad;
         }
         bool padConnected(bool physical) { return injectedPad().on || (physical && gamepadConnected()); }
+        // a back grip (Gamepad > Back grips) held that stands in for `source` (a button, kPadLT / kPadRT)
+        bool gripHeld(const InjectedPad &p, int source)
+        {
+            for (int i = 0; i < 4; ++i)
+                if (g_grips[i].load(std::memory_order_relaxed) == source && source != kPadNone && (p.on ? p.grips[i] : gamepadPaddle(i)))
+                    return true;
+            return false;
+        }
         bool padButton(GamepadButton b)
         {
             const InjectedPad p = injectedPad();
-            return p.on ? p.buttons[b] : gamepadButton(b);
+            return (p.on ? p.buttons[b] : gamepadButton(b)) || gripHeld(p, b);
         }
         float padAxis(GamepadAxis a)
         {
             const InjectedPad p = injectedPad();
-            return p.on ? p.axes[a] : gamepadAxis(a);
+            const float v = p.on ? p.axes[a] : gamepadAxis(a);
+            if ((a == AXIS_LEFT_TRIGGER && gripHeld(p, kPadLT)) || (a == AXIS_RIGHT_TRIGGER && gripHeld(p, kPadRT)))
+                return 1.0f;
+            return v;
+        }
+        bool padGyro(float out[3])
+        {
+            const InjectedPad p = injectedPad();
+            if (!p.on)
+                return gamepadGyro(out);
+            for (int i = 0; i < 3; ++i)
+                out[i] = p.gyro[i];
+            return true;
         }
 
         bool padSource(int source, float trigger)
@@ -366,6 +403,13 @@ namespace vcs::input
             bool padR1 = false, keyR1 = false, keyCircle = false; // the target / fire buttons, by device (free aim)
             float padRx = 0.0f, padRy = 0.0f;
             bool padUsed = false, keysUsed = false; // the player's device this read (lastDevice)
+            const bool modernOn = modern::enabled();
+            modern::Result modernOut;
+            // gyro aim (Gamepad > Gyro aim): rad/s, small rates (a resting hand, the sensor's drift) left out
+            float gyro[3] = {};
+            const bool gyroOn = m.gyro && !freeCamera && padConnected(physical) && padGyro(gyro);
+            for (float &v : gyro)
+                v = std::fabs(v) < 0.02f ? 0.0f : v;
             if (padConnected(physical) && !freeCamera)
             {
                 // a button, or a stick / trigger past half way: the gamepad is in use (a resting stick's drift is not)
@@ -373,12 +417,13 @@ namespace vcs::input
                     padUsed = padButton(static_cast<GamepadButton>(b));
                 for (int a = 0; a < AXIS_COUNT && !padUsed; ++a)
                     padUsed = std::fabs(padAxis(static_cast<GamepadAxis>(a))) > 0.5f;
-                for (size_t i = 0; i < kControlCount; ++i)
-                    if (kControls[i].target == Target::Button && padSource(m.pad[i], m.trigger))
-                    {
-                        buttons |= kControls[i].mask;
-                        padR1 = padR1 || kControls[i].mask == kR1;
-                    }
+                if (!modernOn)
+                    for (size_t i = 0; i < kControlCount; ++i)
+                        if (kControls[i].target == Target::Button && padSource(m.pad[i], m.trigger))
+                        {
+                            buttons |= kControls[i].mask;
+                            padR1 = padR1 || kControls[i].mask == kR1;
+                        }
                 lx = padAxis(AXIS_LEFT_X);
                 ly = padAxis(AXIS_LEFT_Y);
                 rx = padAxis(AXIS_RIGHT_X);
@@ -394,6 +439,50 @@ namespace vcs::input
                 ry *= (m.invertY ? -1.0f : 1.0f) * m.cameraScale;
                 padRx = rx;
                 padRy = ry;
+                if (modernOn)
+                {
+                    // Modern controls (game/vcs_modern.h): the buttons by what the player is doing
+                    modern::PadState ps;
+                    ps.south = padButton(GAMEPAD_SOUTH);
+                    ps.east = padButton(GAMEPAD_EAST);
+                    ps.west = padButton(GAMEPAD_WEST);
+                    ps.north = padButton(GAMEPAD_NORTH);
+                    ps.lb = padButton(GAMEPAD_LEFT_SHOULDER);
+                    ps.rb = padButton(GAMEPAD_RIGHT_SHOULDER);
+                    ps.l3 = padButton(GAMEPAD_LEFT_STICK);
+                    ps.r3 = padButton(GAMEPAD_RIGHT_STICK);
+                    ps.back = padButton(GAMEPAD_BACK);
+                    ps.start = padButton(GAMEPAD_START);
+                    ps.up = padButton(GAMEPAD_DPAD_UP);
+                    ps.down = padButton(GAMEPAD_DPAD_DOWN);
+                    ps.left = padButton(GAMEPAD_DPAD_LEFT);
+                    ps.right = padButton(GAMEPAD_DPAD_RIGHT);
+                    ps.lt = padAxis(AXIS_LEFT_TRIGGER);
+                    ps.rt = padAxis(AXIS_RIGHT_TRIGGER);
+                    ps.lx = lx;
+                    ps.ly = ly;
+                    ps.rx = rx;
+                    ps.ry = ry;
+                    ps.gyroRate = gyroOn ? std::hypot(gyro[0], gyro[1]) : 0.0f;
+                    if (g_rdram)
+                    {
+                        const uint32_t mode = rd32(kTheCamera + 0x70u + g_rdram[kTheCamera + 0x50u] * 0x270u) & 0xFFFFu;
+                        ps.scope = scopeMode(mode);
+                        ps.zoom = zoomMode(mode);
+                    }
+                    modernOut = modern::translate(ps, m.trigger);
+                    buttons |= modernOut.buttons;
+                    padR1 = modernOut.r1;
+                    if (modernOut.scopeSticks)
+                    {
+                        // the game's scopes turn by the left stick (FUN_00297cb8), the same way round as free aim by
+                        // the right (up aims up): the right stick, with its speed and invert options, goes as the left;
+                        // the left zooms (modern::translate)
+                        lx = rx;
+                        ly = ry;
+                        rx = ry = 0.0f;
+                    }
+                }
             }
 
             // keyboard and mouse buttons (blocked while a menu has the input, injected keys included). While the player
@@ -480,11 +569,22 @@ namespace vcs::input
                 float fov = rdf(cam + 0x134);
                 fov = fov >= 1.0f && fov <= 130.0f ? fov : 70.0f;
 
+                // gyro aim: the gamepad's turn this frame, as an angle (yaw left +, pitch up +); zoomed views turn slower
+                float gyroTurn = 0.0f, gyroTilt = 0.0f;
+                if (gyroOn && !blocked && dt > 0.0f && dt < 0.25f)
+                {
+                    gyroTurn = gyro[1] * dt * m.gyroScale;
+                    gyroTilt = gyro[0] * dt * m.gyroScale * (m.gyroInvertY ? -1.0f : 1.0f);
+                }
+
                 // free aim (game/vcs_aim.h): the target button with a gun - R1 (its keys or mouse button) when Keyboard >
                 // Free aim is on, the gamepad's R1 when Gamepad > Free aim is; with the keyboard / mouse also a shot
                 // from the hip (Circle), held a moment after it so a burst stays one aim
                 g_mouse.aim = {};
-                if (m.freeAimMouse || m.freeAimPad || aim::aiming())
+                // Modern controls: free aim on the gamepad by its aim mode (Hybrid: LT locks on until the right stick
+                // moves), not Gamepad > Free aim
+                const bool padFreeAim = modernOn ? modernOut.freeAimOn : m.freeAimPad;
+                if (m.freeAimMouse || padFreeAim || aim::aiming())
                 {
                     // the hold is for shots from the hip only: letting go of the target button ends the aim at once
                     if (keyR1 || g_mouse.aimHeld)
@@ -493,10 +593,10 @@ namespace vcs::input
                         g_mouse.hipUntil = now + std::chrono::milliseconds(600);
                     g_mouse.aimHeld = keyR1;
                     const bool mouseWant = m.freeAimMouse && (keyR1 || now < g_mouse.hipUntil);
-                    const bool padWant = m.freeAimPad && padR1;
+                    const bool padWant = modernOn ? modernOut.aimWant : m.freeAimPad && padR1;
                     aim::Input in;
                     in.want = !blocked && (mouseWant || padWant);
-                    in.on = m.freeAimMouse || m.freeAimPad;
+                    in.on = m.freeAimMouse || padFreeAim;
                     if (!blocked)
                     {
                         // zoomed views turn slower for the same hand movement
@@ -506,10 +606,25 @@ namespace vcs::input
                         // the stick on a curve (fine aim near the centre), left / up +
                         in.turnRate = -padRx * std::fabs(padRx);
                         in.tiltRate = -padRy * std::fabs(padRy);
+                        in.turn += gyroTurn;
+                        in.tilt += gyroTilt;
                     }
                     g_mouse.aim = aim::update(in);
                 }
 
+                if (!g_mouse.aim.camera && (gyroTurn != 0.0f || gyroTilt != 0.0f) && scopeMode(mode) && !game.driving)
+                {
+                    // gyro aim through a scope: its heading and pitch turned as the mouse turns them (below), zoomed in
+                    // slower
+                    const float k = fov / 70.0f;
+                    float beta = std::fmod(rdf(cam + 0x7C) + gyroTurn * k, 6.2831855f);
+                    if (rd32(rd32(kPlayerPed) + 0x858))
+                        beta = std::remainder(rdf(cam + 0x7C) + gyroTurn * k, 6.2831855f);
+                    else if (beta < 0.0f)
+                        beta += 6.2831855f;
+                    wrf(cam + 0x7C, beta);
+                    wrf(cam + 0x78, rdf(cam + 0x78) + gyroTilt * k);
+                }
                 if (g_mouse.aim.camera)
                 {
                     // free aim turns the camera itself (aim::update)
@@ -739,7 +854,32 @@ namespace vcs::input
             data[5] = toByte(ry);
             data[6] = toByte(lx);
             data[7] = toByte(ly);
+            if (modernOut.pressure)
+            {
+                // Modern's analog pedals: the DualShock 2's pressure mode (0x79; the runtime sends it once the game has
+                // asked for it, which it does at start-up). Bytes 8..19 in the pad's order - right, left, up, down,
+                // triangle, circle, cross, square, L1, R1, L2, R2 -, every pressed button full but Cross / Square, the
+                // pedals. The game takes a face button's pressure x 4 (up to 255) and divides the pedals by 255
+                // (game-internals.md 12a), so a value v is sent as v / 4.
+                static constexpr uint16_t order[12] = {kRight, kLeft, kUp, kDown, kTriangle, kCircle, kCross, kSquare,
+                                                       kL1, kR1, kL2, kR2};
+                data[1] = 0x79;
+                for (int i = 0; i < 12; ++i)
+                    data[8 + i] = (buttons & order[i]) ? 0xFF : 0x00;
+                auto pedal = [&](int at, uint16_t mask, uint8_t v) {
+                    // a key (or another source of the button) keeps it full; the trigger alone gives its value
+                    const bool other = (buttons & mask) && !(modernOut.buttons & mask);
+                    if (!other && v)
+                        data[at] = static_cast<uint8_t>((v + 3) / 4);
+                };
+                pedal(14, kCross, modernOut.cross);
+                pedal(15, kSquare, modernOut.square);
+            }
             g_reads.fetch_add(1, std::memory_order_relaxed);
+            g_lastPressure.store(static_cast<uint32_t>(data[1]) | (data[1] == 0x79 ? static_cast<uint32_t>(data[14]) << 8 |
+                                                                                    static_cast<uint32_t>(data[15]) << 16
+                                                                                  : 0u),
+                                 std::memory_order_relaxed);
             g_lastReport.store(static_cast<uint64_t>(word) | static_cast<uint64_t>(data[4]) << 16 | static_cast<uint64_t>(data[5]) << 24 |
                                    static_cast<uint64_t>(data[6]) << 32 | static_cast<uint64_t>(data[7]) << 40,
                                std::memory_order_relaxed);
@@ -993,6 +1133,8 @@ namespace vcs::input
         settings::add(s);
 
         // ---- Gamepad ---------------------------------------------------------------------------------------------
+        modern::registerSettings(); // Control scheme first: Modern takes the button map below out of play
+        auto modernLayout = [] { return settings::value("pad.scheme") == 1; };
         for (const Control &c : kControls)
         {
             if (c.target != Target::Button || c.driving)
@@ -1007,6 +1149,9 @@ namespace vcs::input
             s.choices = padChoices();
             s.defaultValue = c.pad;
             s.onChange = onChange;
+            s.locked = modernLayout;
+            s.lockedValue = c.pad;
+            s.lockedNote = "(Classic control scheme only: Modern has a layout of its own)";
             settings::add(s);
         }
 
@@ -1074,6 +1219,72 @@ namespace vcs::input
         s.type = Type::Toggle;
         s.defaultValue = 0;
         s.onChange = onChange;
+        s.locked = modernLayout;
+        s.lockedValue = 0;
+        s.lockedNote = "(Classic control scheme only: Modern's Aim mode decides)";
+        settings::add(s);
+
+        // the back grips (the Steam Deck's L4 R4 L5 R5, an Elite's or Edge's paddles): each stands in for a button
+        {
+            struct Grip
+            {
+                const char *key, *label;
+                int def;
+            };
+            const Grip grips[] = {{"pad.grip_l4", "Back grip L4", GAMEPAD_LEFT_STICK},
+                                  {"pad.grip_r4", "Back grip R4", GAMEPAD_RIGHT_STICK},
+                                  {"pad.grip_l5", "Back grip L5", kPadNone},
+                                  {"pad.grip_r5", "Back grip R5", kPadNone}};
+            for (const Grip &gr : grips)
+            {
+                s = {};
+                s.key = gr.key;
+                s.page = kPad;
+                s.section = "Back grips and gyro";
+                s.label = gr.label;
+                s.help = "A back grip (the Steam Deck's L4 / R4 / L5 / R5, an Xbox Elite's or DualSense Edge's paddles) works "
+                         "as the button chosen here, in either control scheme. Only when the game sees the gamepad itself: "
+                         "with Steam Input on, bind the grips in Steam instead.";
+                s.type = Type::Choice;
+                s.choices = padChoices();
+                s.defaultValue = gr.def;
+                s.onChange = onChange;
+                settings::add(s);
+            }
+        }
+        s = {};
+        s.key = "pad.gyro";
+        s.page = kPad;
+        s.section = "Back grips and gyro";
+        s.label = "Gyro aim";
+        s.help = "Aiming with a gun (free aim) or through a scope, turning the gamepad turns the aim (the Steam Deck, a "
+                 "DualShock 4 / DualSense, a Switch Pro Controller). The sticks still aim too.";
+        s.type = Type::Toggle;
+        s.defaultValue = 0;
+        s.onChange = onChange;
+        settings::add(s);
+        s = {};
+        s.key = "pad.gyro_speed";
+        s.page = kPad;
+        s.section = "Back grips and gyro";
+        s.label = "Gyro sensitivity";
+        s.help = "How far the aim turns for the gamepad's turn: 100% is the same angle, 200% twice it.";
+        s.type = Type::Integer;
+        s.min = 25;
+        s.max = 600;
+        s.format = "%d%%";
+        s.defaultValue = 200;
+        s.onChange = onChange;
+        settings::add(s);
+        s = {};
+        s.key = "pad.gyro_invert_y";
+        s.page = kPad;
+        s.section = "Back grips and gyro";
+        s.label = "Invert gyro up / down";
+        s.help = "Tilting the gamepad's top edge toward you aims down instead of up.";
+        s.type = Type::Toggle;
+        s.defaultValue = 0;
+        s.onChange = onChange;
         settings::add(s);
 
         s = {};
@@ -1095,6 +1306,7 @@ namespace vcs::input
     void install(PS2Runtime &runtime)
     {
         g_rdram = runtime.memory().getRDRAM();
+        modern::install(runtime);
         const char *env = std::getenv("VCS_INPUT_MAP");
         g_enabled = !(env && env[0] == '0');
         rebuild();
@@ -1106,11 +1318,14 @@ namespace vcs::input
         // far; tools/controls_check.py)
         ps2control::addCommand("padstate", [](const std::string &, ps2control::Reply reply) {
             const uint64_t r = g_lastReport.load(std::memory_order_relaxed);
-            char text[128];
-            std::snprintf(text, sizeof(text), "ok buttons=%04x rx=%u ry=%u lx=%u ly=%u reads=%u", static_cast<unsigned>(~r & 0xFFFF),
-                          static_cast<unsigned>(r >> 16 & 0xFF), static_cast<unsigned>(r >> 24 & 0xFF),
-                          static_cast<unsigned>(r >> 32 & 0xFF), static_cast<unsigned>(r >> 40 & 0xFF),
-                          g_reads.load(std::memory_order_relaxed));
+            const uint32_t pr = g_lastPressure.load(std::memory_order_relaxed);
+            char text[192];
+            // mode: the report's 0x73 (analog) or 0x79 (with pressures: Modern's pedals; cross / square their bytes)
+            std::snprintf(text, sizeof(text), "ok buttons=%04x rx=%u ry=%u lx=%u ly=%u reads=%u mode=%02x cross=%u square=%u",
+                          static_cast<unsigned>(~r & 0xFFFF), static_cast<unsigned>(r >> 16 & 0xFF),
+                          static_cast<unsigned>(r >> 24 & 0xFF), static_cast<unsigned>(r >> 32 & 0xFF),
+                          static_cast<unsigned>(r >> 40 & 0xFF), g_reads.load(std::memory_order_relaxed), pr & 0xFF,
+                          pr >> 8 & 0xFF, pr >> 16 & 0xFF);
             reply(text);
         });
         // mouse <dx> <dy> -> ok: mouse motion (counts; y grows downwards) for the next pad read, physical input or not
@@ -1124,13 +1339,15 @@ namespace vcs::input
             g_injectedY += dy;
             reply("ok");
         });
-        // gamepad on|off | gamepad <a b x y lb rb back start ls rs up down left right> <0|1> | gamepad <lx ly rx ry lt rt>
-        // <value> -> ok: a gamepad set from here in place of the real one while on (free aim's checks in
+        // gamepad on|off | gamepad <a b x y lb rb back start ls rs up down left right l4 r4 l5 r5> <0|1> | gamepad <lx ly rx
+        // ry lt rt> <value> | gamepad <gyro_pitch gyro_yaw gyro_roll> <rad/s> -> ok: a gamepad set from here in place of the real one while on (free aim's checks in
         // tools/controls_check.py; sticks -1..1, down / right +)
         ps2control::addCommand("gamepad", [](const std::string &args, ps2control::Reply reply) {
             static const char *const kButtons[GAMEPAD_BUTTON_COUNT] = {"a",  "b",  "x",  "y",  "back", "start", "ls",
                                                                        "rs", "lb", "rb", "up", "down", "left",  "right"};
             static const char *const kAxes[AXIS_COUNT] = {"lx", "ly", "rx", "ry", "lt", "rt"};
+            static const char *const kGrips[4] = {"l4", "r4", "l5", "r5"};
+            static const char *const kGyro[3] = {"gyro_pitch", "gyro_yaw", "gyro_roll"};
             char name[16] = {};
             float value = 0.0f;
             const int n = std::sscanf(args.c_str(), "%15s %f", name, &value);
@@ -1153,7 +1370,19 @@ namespace vcs::input
                     g_injectedPad.axes[a] = std::clamp(value, -1.0f, 1.0f);
                     return reply("ok");
                 }
-            reply("error usage: gamepad on|off | gamepad <button> <0|1> | gamepad <lx|ly|rx|ry|lt|rt> <value>");
+            for (int i = 0; n == 2 && i < 4; ++i)
+                if (std::strcmp(name, kGrips[i]) == 0)
+                {
+                    g_injectedPad.grips[i] = value != 0.0f;
+                    return reply("ok");
+                }
+            for (int i = 0; n == 2 && i < 3; ++i)
+                if (std::strcmp(name, kGyro[i]) == 0)
+                {
+                    g_injectedPad.gyro[i] = value; // rad/s
+                    return reply("ok");
+                }
+            reply("error usage: gamepad on|off | gamepad <button|l4|r4|l5|r5> <0|1> | gamepad <lx|ly|rx|ry|lt|rt> <value> | gamepad <gyro_pitch|gyro_yaw|gyro_roll> <rad/s>");
         });
     }
 

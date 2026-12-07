@@ -940,6 +940,12 @@ namespace vcs::frontend
 
     bool open() { return menuUp(); }
 
+    bool mapShown()
+    {
+        const Menu m = readMenu();
+        return m.open && inRam(m.shown) && nameIs(m.shown, "MAP_PAGE");
+    }
+
     void onHostFrame()
     {
         int w = 0, h = 0;

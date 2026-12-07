@@ -42,6 +42,46 @@ it can't be skipped, as on the PS2 (Game > Skip intro movies skips both).
 **Right mouse button = R1**: on foot it locks on to the ped nearest in front while held (with fists or a weapon), as R1
 does on the PS2; left mouse button (Circle) attacks / fires. With **Free aim** on (below) it aims a gun instead.
 
+## Modern controls
+
+Gamepad > **Control scheme** (Classic by default) > Modern: the layout of the newer GTAs (src/game/vcs_modern.cpp).
+The keyboard and mouse are unchanged.
+- **On foot:** LT aims (R1) and RT fires (Circle). D-pad left / right change weapon (L2 / R2; the target while locked
+  on). RB is the PS2's lock-on. **Aim mode** (Hybrid by default): LT locks on, and pushing the right stick, or having
+  no one to lock on to, switches to free aim. Lock-on and Free aim are the other modes. **Reload** (X / Square by
+  default; B / Circle; Off): pressed while aiming, it reloads a clip that isn't full, with the game's reload animation
+  (the fire button is held for the game 3 frames as the reload starts - the game plays the animation only from its
+  attack, as when a clip runs out with the trigger held; `VCS_MODERN_RELOAD_KICK=0` leaves it out). Free aim raises
+  the gun again after any reload.
+- **Scopes** (sniper rifles, rocket launcher, camera, binoculars): the right stick turns the view (the game's scopes
+  take the left stick: it is sent there, same way round as free aim, the camera's invert and speed options applied);
+  the left stick up / down zooms in / out (Square / Cross; X / A still do).
+- **Driving** a car, bike, quad, boat or jet ski: RT accelerates, LT brakes / reverses. With **Analog pedals** (on)
+  they act as far as they are pulled, through the DualShock 2's pressure mode. A is the handbrake (R1), RB shoots
+  (Circle; on a bike straight ahead), X / B look left / right (both: behind), LB is the radio, L3 the horn, R3
+  sub-missions, Y exits.
+- **Aircraft:** RT / LT up / down, LB / RB turn (L2 / R2), B fires, A is R1, X is L1.
+- **The pause menu:** B goes back (the PS2's Triangle) and Y is Circle; A selects. Its map zooms with LT / RT. The
+  game holding the controls (cutscenes, shop menus) and passenger seats get the PS2's layout (A Cross, B Circle, X
+  Square, Y Triangle, LB / RB L1 / R1, LT / RT L2 / R2).
+- A button held from one of these into another does nothing there until it is let go, unless it means the same in
+  both - except a trigger pulled while Vic walks to a vehicle's door or gets in, which counts once he sits (RT pulled
+  during the animation accelerates), and one pulled while he gets out, which counts on foot.
+- **Button prompts** (Enhancements > Button prompts, any but Original) show Modern's buttons: "hold LT to target",
+  "RT to accelerate", B for the menu's back.
+- `python tools/modern_check.py` checks all of it (37 checks).
+
+## Back grips and gyro (Gamepad page, either scheme)
+
+- **Back grip L4 / R4 / L5 / R5** (the Steam Deck's grips, an Xbox Elite's or DualSense Edge's paddles): each works as
+  the button chosen. Defaults: L4 the left stick's click (L3: crouch, the horn), R4 the right stick's (R3), L5 / R5
+  none. Only when the game reads the gamepad itself (SDL sees the Deck's controller when started from the desktop or a
+  terminal); through Steam Input's virtual pad there are no grips - bind them in Steam there.
+- **Gyro aim** (off), **Gyro sensitivity** (200%: the aim turns twice the gamepad's turn), **Invert gyro up / down**:
+  turning the gamepad turns free aim and the scopes (the sticks still do too). In Hybrid aim a quick turn of the
+  gamepad (70 degrees a second) switches the lock-on to free aim, as the right stick does. Rates under 0.02 rad/s (a
+  resting hand) are left out.
+
 ## Free aim
 
 Keyboard > **Free aim** (off by default) and Gamepad > **Free aim** (off), each for its own device (src/game/vcs_aim.cpp,
@@ -172,6 +212,8 @@ game gets no input meanwhile). In the
 trainer: Up / Down or numpad 8 / 2 or the D-pad select, Left / Right or numpad 4 / 6 change a value, Enter / numpad
 5 / A applies, Backspace / numpad 0 / Escape / B goes back (and closes it on the first page). The game gets no input
 while a menu is open.
+The settings' bottom row has **Quit game** (pressed twice within 3 s: the same as closing the window; nothing is saved
+that the player did not save).
 
 ## Screenshots
 

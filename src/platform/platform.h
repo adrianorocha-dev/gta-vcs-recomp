@@ -176,6 +176,7 @@ namespace platform
     // delay (any thread).
     int64_t inputSnapshotNs();
     bool quitRequested(); // window closed
+    void requestQuit();   // as closing the window (the settings menu's Quit game)
     void beginFrame();
     void endUiFrame();
     void waitNextFrame();
@@ -214,6 +215,13 @@ namespace platform
         Other,
     };
     GamepadFamily gamepadFamily();
+    // The back grips / paddles where the gamepad has them (the Steam Deck's L4 R4 L5 R5, an Xbox Elite's, a DualSense
+    // Edge's): 0 L4 (upper left), 1 R4, 2 L5 (lower left), 3 R5. False where it has none (or Steam Input hides them).
+    bool gamepadPaddle(int index);
+    bool gamepadHasPaddles();
+    // The gyro (any thread; from the last pumpEvents), rad/s: x pitch (the top edge toward the player +), y yaw (turned
+    // left +), z roll. False without one. The sensor is switched on with the first call.
+    bool gamepadGyro(float out[3]);
     // Vibration, motors 0..1 (low = the large, slow motor; high = the small, fast one). Any thread; applied at the next
     // pumpEvents and held until changed (0, 0 stops).
     void gamepadRumble(float low, float high);

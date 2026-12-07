@@ -18,6 +18,8 @@ namespace vcs::frontend
     void install(PS2Runtime &runtime);
 
     bool open(); // the pause menu (or the save menu) is up; any thread
+    // The pause menu shows its map page (MAP_PAGE: L1 / R1 zoom it); game thread
+    bool mapShown();
 
     // Main thread, once per host frame: where the cursor is over the menu's 640x448 picture (the 4:3 area the menu is
     // shown in, game/vcs_hud.cpp keeps it there in widescreen).

@@ -24,6 +24,7 @@ namespace ui
     namespace
     {
         bool g_open = false;
+        double g_quitConfirmUntil = 0.0; // Quit game pressed once: a second press quits until then
         bool g_releaseWait = false;  // closed, but the keys / buttons that closed it are still down
         bool g_chordWasDown = false; // Back + Start
         bool g_popupWasOpen = false; // a combo's list: Escape / B close it, not the menu
@@ -551,6 +552,20 @@ namespace ui
                 for (const settings::Spec &s : settings::all())
                     if (s.page == page && s.type != settings::Type::Action)
                         settings::set(s.key, s.defaultValue);
+            // Quit game: a second press within 3 s confirms; the same way out as closing the window (the card is not
+            // touched: the game saves only when the player does)
+            ImGui::SameLine();
+            const bool quitConfirming = ImGui::GetTime() < g_quitConfirmUntil;
+            if (ImGui::Button(quitConfirming ? "Press again to quit###quit" : "Quit game###quit"))
+            {
+                if (quitConfirming)
+                {
+                    std::fprintf(stderr, "[settings] Quit game\n");
+                    platform::requestQuit();
+                }
+                else
+                    g_quitConfirmUntil = ImGui::GetTime() + 3.0;
+            }
             char hint[96];
             std::snprintf(hint, sizeof(hint), "%s / Back+Start: close  Q/E, LB/RB: page", keyName(settings::value("controls.menu_key")));
             ImGui::SameLine();

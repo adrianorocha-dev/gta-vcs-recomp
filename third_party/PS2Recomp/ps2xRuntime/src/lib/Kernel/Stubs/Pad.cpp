@@ -40,6 +40,10 @@ namespace ps2_stubs
             uint8_t ry = kPadAnalogCenter;
             uint8_t lx = kPadAnalogCenter;
             uint8_t ly = kPadAnalogCenter;
+            // [gta-recomp] the pad backend's own button pressures (report bytes 8..19, the DualShock 2's order), sent when
+            // the game has entered pressure mode (the backend reports mode 0x79 to offer them)
+            bool hasPressure = false;
+            uint8_t pressure[12] = {};
         };
 
         struct PadPortState
@@ -245,6 +249,20 @@ namespace ps2_stubs
         {
             std::memset(data, 0, 32);
             data[1] = portState.analogMode ? kPadModeDualShock : kPadModeDigital;
+            // [gta-recomp] pressures from the backend once the game asked for them (scePadEnterPressMode): mode 0x79 and
+            // the backend's bytes; a game that never asks keeps reading 0x73
+            if (portState.analogMode && portState.pressureEnabled && state.hasPressure)
+            {
+                data[1] = 0x79;
+                data[2] = static_cast<uint8_t>(state.buttons & 0xFFu);
+                data[3] = static_cast<uint8_t>((state.buttons >> 8) & 0xFFu);
+                data[4] = state.rx;
+                data[5] = state.ry;
+                data[6] = state.lx;
+                data[7] = state.ly;
+                std::memcpy(data + 8, state.pressure, sizeof(state.pressure));
+                return;
+            }
             data[2] = static_cast<uint8_t>(state.buttons & 0xFFu);
             data[3] = static_cast<uint8_t>((state.buttons >> 8) & 0xFFu);
             data[4] = state.rx;
@@ -259,9 +277,10 @@ namespace ps2_stubs
             data[13] = pressureValue(state, portState, kPadBtnCircle);
             data[14] = pressureValue(state, portState, kPadBtnCross);
             data[15] = pressureValue(state, portState, kPadBtnSquare);
+            // [gta-recomp] the DualShock 2's order is L1, R1, L2, R2 (VCS's pad update reads it so, game-internals 12a)
             data[16] = pressureValue(state, portState, kPadBtnL1);
-            data[17] = pressureValue(state, portState, kPadBtnL2);
-            data[18] = pressureValue(state, portState, kPadBtnR1);
+            data[17] = pressureValue(state, portState, kPadBtnR1);
+            data[18] = pressureValue(state, portState, kPadBtnL2);
             data[19] = pressureValue(state, portState, kPadBtnR2);
         }
 
@@ -305,6 +324,12 @@ namespace ps2_stubs
                     state.ry = backendData[5];
                     state.lx = backendData[6];
                     state.ly = backendData[7];
+                    // [gta-recomp] a backend offering pressures (mode 0x79 in its report)
+                    if (backendData[1] == 0x79)
+                    {
+                        state.hasPressure = true;
+                        std::memcpy(state.pressure, backendData + 8, sizeof(state.pressure));
+                    }
                     usedBackend = true;
                 }
                 else
@@ -376,6 +401,14 @@ namespace ps2_stubs
         }
 
         portState->pressureEnabled = true;
+        { // [gta-recomp] once: whether the game asks for button pressures (Modern controls' analog pedals rely on it)
+            static bool logged = false;
+            if (!logged)
+            {
+                logged = true;
+                std::fprintf(stderr, "[pad] the game entered pressure mode (port %d)\n", static_cast<int>(getRegU32(ctx, 4)));
+            }
+        }
         portState->reqState = 0u;
         queueExecCmdStateLocked(*portState);
         setReturnS32(ctx, 1);

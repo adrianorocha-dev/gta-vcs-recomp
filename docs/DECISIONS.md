@@ -1571,3 +1571,31 @@ volk and VMA, on macOS sse2neon). Each replacement was checked against the libra
   / F3 menus; only with a redesign), the Vulkan headers (the API itself), sse2neon (bit-exact SSE on ARM).
 - Cost: ~3,000 lines to keep (most of it the instruction tables), and a recompile prompt once for players (the
   recompiler changed; its output did not, so nothing of the game is rebuilt).
+
+## 2026-12-07 - Modern gamepad controls (the user's request and choices; details Claude's)
+
+Gamepad > **Control scheme**: Classic (the PS2's buttons, as before, the default) or Modern - the newer GTAs' layout
+(docs/CONTROLS.md, `src/game/vcs_modern.cpp`). The user asked for LT aim / RT fire, RT / LT pedals by how far they are
+pulled, A handbrake, map zoom on the triggers, a manual reload, a hybrid of lock-on and free aim as in San Andreas, and
+"when in doubt, GTA V / VI". Their later choices: **drive-bys as the Trilogy Definitive Edition** (RB fires, X / B look
+left / right, a bike's RB straight ahead), **B for back in the menus**, the scopes on the right stick, RT pulled during
+the get-in animation counting in the car, the reload animation. Optimised for the Steam Deck's controller, working on
+any PS / Xbox pad.
+
+- **One translation layer, no game hooks**: the gamepad is read into a DualShock 2 report by what Vic is doing (on
+  foot, driving, flying, getting in / out, the pause menu, its map, the game holding the controls), from ped state,
+  vehicle class and the frontend. The game sees PS2 buttons as ever; Classic is the old code path untouched. The
+  analog pedals are the game's own pressure-sensitive buttons (report mode 0x79): only the runtime's pad stub had to
+  pass the pressures (PS2RECOMP_PATCHES.md).
+- **A held button keeps the meaning it was pressed with** across a context change until let go (the trigger that fired
+  as Vic got into a car must not floor it), except a trigger pulled during the walk to the door / the get-in (and
+  get-out) animation: that one is meant for what comes next (the user's report).
+- **Reload: the game's state and timer, and its animation by holding fire 3 frames** for the game's attack, which is
+  the only place it starts the reload animation (game-internals.md 12a). No new animation code.
+- **Free aim raises the gun again after a reload** (in both schemes): the game stands Vic down and waits for a new R1;
+  a lowered gun with the aim still up was the old behaviour with free aim. Lock-on is left as the game does it.
+- **Back grips stand in for a button, gyro aim is opt-in** (the user's environment: the Deck's controller seen
+  directly by SDL from the distrobox). Grip defaults L4 = L3, R4 = R3 (stick clicks are awkward on the Deck); gyro off
+  by default until the user has tried its direction and speed.
+- Keyboard and mouse unchanged; **Quit game** added to the settings menu's bottom row (pressed twice), the user's ask
+  for a quit option "in one of the recomp menus".

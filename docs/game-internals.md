@@ -2582,6 +2582,53 @@ timing at 60 fps; independent timing at 60 / 144 fps got through, by luck (below
   back and presses L1 (one forward from there); when the station is still where it was put 40 frames after the last
   press the presses were not taken and the old station is written back.
 
+- **Pressure mode and the controller's fields** (2026-12-07, for Modern controls; read in the generated C++ of the pad update
+  FUN_002843d8). The pad set-up asks scePadInfoPressMode and enters pressure mode (scePadEnterPressMode, 0x2846a4), so the
+  game is ready for the DualShock 2's pressures. Each read takes the report's mode byte: high nibble 7 is analog, and
+  with a low nibble of 9 (mode **0x79**) the buttons come from the pressure bytes. Report bytes 8..19 are right, left,
+  up, down, triangle, circle, cross, square, L1, R1, L2, R2. A face button or D-pad value is stored as min(pressure x 4,
+  255) (FUN_00284370); the shoulder buttons are stored raw. In 0x73 every pressed button is 255. CPad 0 (`0x5147A8`)
+  NewState fields (s16): +0xA L1, +0xC L2, +0xE R1, +0x10 R2, +0x12 up, +0x14 down, +0x16 left, +0x18 right, +0x22
+  Start, +0x24 Select, +0x26 Square, +0x28 Triangle, +0x2A Cross, +0x2C Circle, +0x2E L3, +0x30 R3. The old state is
+  0x30 bytes later. Getters: FUN_002861D0 returns Cross's value (accelerate), FUN_00286030 Square's (brake),
+  FUN_00286148 Circle's; each returns 0 while +0x96 (controls disabled) is set. **CAutomobile::ProcessControlInputs
+  (FUN_0014CA80) sets the gas pedal (vehicle +0x25C) to (accelerate - brake) / 255**: an analog value. With 0x73 it
+  only ever saw 0 or 255. tools/modern_check.py measured it: a third of RT read 84; a fifth of RT gave 0.058 against
+  0.130 after 1.5 s (full throttle spins the wheels, so speeds aren't proportional).
+- **The control texts (configuration 0)**, read from the GXT table in a RAM dump (`C0<ACTION>`): VEACC Cross, VEBRK
+  Square, VEHB R1 (handbrake), VEHN L3 (horn), VELL / VELR L2 / R2 (look left / right), VELB both (behind), VECRS L1
+  (radio), VEEE Triangle, VEWEP Circle (vehicle weapon / drive-by), VEWE2 R1, TGSUB R3 (sub-missions), CVEIW Select
+  (camera), PDLT R1 (target), PDFW Circle, PDCWE / PDCTL L2 and R2 (weapon / target), PDBAK R3 (look behind), PDSPR
+  Cross, HERO L2 / R2 (helicopter turn), SNZI / SNZO Square / Cross (sniper zoom).
+- **Vehicle class: the vehicle model info's +0x54** (byte; model info = `*(0x486518)[vehicle +0x56]`). Found by
+  dumping every vehicle model info and grouping the bytes by value. 0 car, 1 boat, 2 jet ski, 4 helicopter (AUTOGYR,
+  HUEY, AIRAMB, MAVERIC, VCNMAV, POLMAV, SPARROW, SEASPAR, HUNTER, CHOPPER), 5 plane (BIPLANE, AEROPL, and HOVER, the
+  hovercraft), 6 motorbike, 8 bicycle (BMX), 9 quad.
+  Model numbers seen (2026-12-07, from the same dump, for tests): car 211, motorbike 190, helicopter 173 / 188,
+  plane 198 (222 fell through the ground where a test put it).
+- **Ped states (+0x8C4) are GTA VC's, shifted by 5 from 0x33 on** (2026-12-07; read each frame while Vic got into a
+  parked car with Triangle, and with the scoped weapons up): 0x01 idle, 0x0C sniper mode (sniper rifles and the rocket
+  launcher), 0x10 attack, 0x16 aiming, 0x18 walking to a car's door (VC's SEEK_CAR, the vehicle pointer +0x480 still 0),
+  0x3D getting in (VC's ENTER_CAR + 5; +0x480 set), 0x37 driving, 0x39 / 0x3A dying / dead. By VC's order: 0x19 seek a
+  boat, 0x3B carjack, 0x3C dragged out, 0x3E steal car, 0x3F getting out (not all seen). Getting in took ~3 s of 0x3D
+  in a hidden run at 30 fps.
+- **The reload animation is CPed::Attack's** (FUN_001D26C8, 0x1D3904..0x1D3A54, read from the generated code): when the
+  attack runs and the gun in hand is reloading (slot +8 == 2), its weapon info has flag 0x8000 (FUN_00476098) and no
+  reload animation is playing yet (the association looked up at 0x1D2954), it blends the reload animation (0xD8, or
+  0xD9 crouched) at 8.0 (FUN_00215868) with a finish callback (0x1D2140), clears ped +0x1C8 bits 2 / 3 and **writes
+  the game clock to ped +0x6D4**: the time the animation started (modern_check reads it). Attack only runs while the
+  fire button is held (or an attack plays), so a reload started by writing the weapon's state and timer plays no
+  animation; Modern's reload holds Circle 3 frames and the animation plays out by itself, the weapon then reloading
+  as when the clip runs out with the trigger held (~0.8-1.4 s for the SMG, the animation's pace, not +0x10's 500 ms).
+- **After a reload Vic stands down** (ped state 1, the gun lowered) even with the target button still held and the
+  game's free aim still locked on its dummy: the game raises the gun again only for a new R1 (seen with the game's own
+  reload and Modern's). vcs_aim.cpp sees state 1 with the gun ready for 3 frames and enters the free aim again (R1 up
+  2 frames, then R1 + L3; tries every 5 frames - the game takes it once the animation is over, ~0.5 s after the clip
+  is full).
+- **The scopes read the left stick** (FUN_00297CB8; modes 7 sniper / laser sniper, 8 rocket launcher): pushed up
+  (y < 0) the pitch +0x78 rises (looks up), right (x > 0) the heading +0x7C falls (turns right) - the same way round
+  as the follow camera's right stick on +0x78 / +0x7C. Rifles and the other guns lock on (mode 11, state 0x16).
+
 ### 12b. The camera and the mouse (2026-10-29)
 
 - **TheCamera `0x6F44D0` + 0x70 is the active CCam** (Cams[0]; Cams[1] / [2] at +0x2E0 / +0x550, 0x270 apart; still

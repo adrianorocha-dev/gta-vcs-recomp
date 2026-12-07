@@ -163,13 +163,26 @@ namespace platform
             }
         }
 
+        // the back grips (gamepadPaddle) and the gyro (gamepadGyro, switched on when first asked for)
+        std::atomic<bool> g_padPaddles[4];
+        std::atomic<bool> g_padHasPaddles{false};
+        std::atomic<bool> g_gyroWanted{false};
+        std::atomic<bool> g_gyroOn{false};
+        std::atomic<float> g_gyro[3];
+
         void openGamepad(SDL_JoystickID id)
         {
             if (g_gamepad)
                 return;
             g_gamepad = SDL_OpenGamepad(id);
             if (g_gamepad)
-                std::fprintf(stderr, "[platform] gamepad: %s\n", SDL_GetGamepadName(g_gamepad));
+            {
+                const bool paddles = SDL_GamepadHasButton(g_gamepad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1);
+                g_padHasPaddles.store(paddles, std::memory_order_relaxed);
+                g_gyroOn.store(false, std::memory_order_relaxed);
+                std::fprintf(stderr, "[platform] gamepad: %s%s%s\n", SDL_GetGamepadName(g_gamepad), paddles ? ", back grips" : "",
+                             SDL_GamepadHasSensor(g_gamepad, SDL_SENSOR_GYRO) ? ", gyro" : "");
+            }
         }
 
         void snapshotGamepad()
@@ -194,6 +207,26 @@ namespace platform
                 const float v = g_gamepad ? SDL_GetGamepadAxis(g_gamepad, kAxes[a]) / 32767.0f : 0.0f;
                 g_padAxes[a].store(v < -1.0f ? -1.0f : v, std::memory_order_relaxed);
             }
+            // SDL: LEFT_PADDLE1 / RIGHT_PADDLE1 the upper grips (the Deck's L4 / R4), PADDLE2 the lower (L5 / R5)
+            static constexpr SDL_GamepadButton kPaddles[4] = {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,
+                                                              SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2};
+            if (!g_gamepad)
+                g_padHasPaddles.store(false, std::memory_order_relaxed);
+            for (int i = 0; i < 4; ++i)
+                g_padPaddles[i].store(g_gamepad && SDL_GetGamepadButton(g_gamepad, kPaddles[i]), std::memory_order_relaxed);
+            float gyro[3] = {};
+            if (g_gamepad && g_gyroWanted.load(std::memory_order_relaxed) && SDL_GamepadHasSensor(g_gamepad, SDL_SENSOR_GYRO))
+            {
+                if (!g_gyroOn.load(std::memory_order_relaxed))
+                {
+                    const bool on = SDL_SetGamepadSensorEnabled(g_gamepad, SDL_SENSOR_GYRO, true);
+                    std::fprintf(stderr, "[platform] gyro %s\n", on ? "on" : "could not be switched on");
+                    g_gyroOn.store(true, std::memory_order_relaxed); // (tried: not again every frame)
+                }
+                SDL_GetGamepadSensorData(g_gamepad, SDL_SENSOR_GYRO, gyro, 3);
+            }
+            for (int i = 0; i < 3; ++i)
+                g_gyro[i].store(gyro[i], std::memory_order_relaxed);
         }
 
         // The monitor `p` was on: the one with its name and desktop origin, else its name, else its origin (renamed by a
@@ -686,6 +719,7 @@ namespace platform
     int64_t inputSnapshotNs() { return g_snapshotNs.load(std::memory_order_acquire); }
 
     bool quitRequested() { return g_quit; }
+    void requestQuit() { g_quit = true; }
 
     void beginFrame()
     {
@@ -791,6 +825,17 @@ namespace platform
     bool gamepadConnected() { return g_padConnected.load(std::memory_order_relaxed); }
     bool gamepadButton(GamepadButton button) { return g_padButtons[button].load(std::memory_order_relaxed); }
     float gamepadAxis(GamepadAxis axis) { return g_padAxes[axis].load(std::memory_order_relaxed); }
+    bool gamepadPaddle(int index) { return index >= 0 && index < 4 && g_padPaddles[index].load(std::memory_order_relaxed); }
+    bool gamepadHasPaddles() { return g_padHasPaddles.load(std::memory_order_relaxed); }
+    bool gamepadGyro(float out[3])
+    {
+        g_gyroWanted.store(true, std::memory_order_relaxed);
+        if (!g_padConnected.load(std::memory_order_relaxed) || !g_gyroOn.load(std::memory_order_relaxed))
+            return false;
+        for (int i = 0; i < 3; ++i)
+            out[i] = g_gyro[i].load(std::memory_order_relaxed);
+        return true;
+    }
 
     GamepadFamily gamepadFamily() { return static_cast<GamepadFamily>(g_padFamily.load(std::memory_order_relaxed)); }
 

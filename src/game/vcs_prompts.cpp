@@ -28,6 +28,7 @@
 #include "game/vcs_frontend.h"
 #include "game/vcs_glyph_art.h"
 #include "game/vcs_input.h"
+#include "game/vcs_modern.h"
 #include "platform/platform.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -240,10 +241,20 @@ namespace vcs::prompts
             }
         }
 
-        std::string padSpec(const char *family, int ctl)
+        // the DualShock 2 buttons as vcs_input.cpp's masks
+        constexpr uint16_t kPs2Mask[DPad] = {0x4000, 0x2000, 0x1000, 0x8000, 0x0400, 0x0800, 0x0100, 0x0200,
+                                             0x0002, 0x0004, 0x0001, 0x0008, 0x0010, 0x0040, 0x0080, 0x0020};
+
+        // map: the pause menu's map page (Modern zooms it with the triggers)
+        std::string padSpec(const char *family, int ctx, int ctl, bool map)
         {
             std::string button;
-            if (ctl < DPad) // the physical button the player bound (Gamepad page)
+            const char *modernButton = nullptr;
+            if (ctl < DPad && modern::enabled()) // Modern controls: the button that does it there
+                modernButton = modern::promptButton(ctx == Foot ? 0 : ctx == Vehicle ? 1 : map ? 3 : 2, kPs2Mask[ctl]);
+            if (modernButton)
+                button = modernButton;
+            else if (ctl < DPad) // the physical button the player bound (Gamepad page)
             {
                 const char *bound = padSourceName(setting(std::string("pad.") + kButtonIds[ctl]));
                 button = bound ? bound : kPadDefault[ctl];
@@ -262,12 +273,12 @@ namespace vcs::prompts
             return std::string("pad:") + family + ":" + button;
         }
 
-        std::string specFor(int set, int ctx, int ctl)
+        std::string specFor(int set, int ctx, int ctl, bool map = false)
         {
             switch (set)
             {
-            case PlayStation: return padSpec("ps", ctl);
-            case Xbox: return padSpec("xbox", ctl);
+            case PlayStation: return padSpec("ps", ctx, ctl, map);
+            case Xbox: return padSpec("xbox", ctx, ctl, map);
             default: return keyboardSpec(ctx, ctl);
             }
         }
@@ -883,14 +894,15 @@ namespace vcs::prompts
         // ---- the set's widths and cells (game thread, frame kick) -------------------------------------------------------
         std::shared_ptr<Atlas> g_appliedAtlas;
         bool g_appliedMenu = false;
+        int g_appliedLayout = -1; // Modern controls: 0 off, 1 on, 2 on with the pause menu's map shown
 
-        void resolve(int set, bool menuOpen)
+        void resolve(int set, bool menuOpen, bool map)
         {
             for (size_t i = 0; i < g_entries.size(); ++i)
             {
                 const Entry &e = g_entries[i];
                 const int ctx = e.original ? (menuOpen ? Menu : Foot) : e.ctx;
-                const auto it = g_atlas->cells.find(specFor(set, ctx, e.ctl));
+                const auto it = g_atlas->cells.find(specFor(set, ctx, e.ctl, map && ctx == Menu));
                 if (it == g_atlas->cells.end())
                 {
                     g_resolved[i].valid = false;
@@ -914,7 +926,11 @@ namespace vcs::prompts
             for (int set : {PlayStation, Xbox, Keyboard})
                 for (int ctx = 0; ctx < kCtxCount; ++ctx)
                     for (int ctl = 0; ctl < kCtlCount; ++ctl)
+                    {
                         specs.push_back(specFor(set, ctx, ctl));
+                        if (ctx == Menu)
+                            specs.push_back(specFor(set, ctx, ctl, true));
+                    }
             std::sort(specs.begin(), specs.end());
             specs.erase(std::unique(specs.begin(), specs.end()), specs.end());
             return specs;
@@ -1059,9 +1075,12 @@ namespace vcs::prompts
             return;
         const int set = effectiveSet();
         const bool menuOpen = frontend::open();
-        if (set != g_appliedSet || g_atlas != g_appliedAtlas || menuOpen != g_appliedMenu)
+        const bool map = menuOpen && frontend::mapShown();
+        const int layout = modern::enabled() ? (map ? 2 : 1) : 0;
+        if (set != g_appliedSet || g_atlas != g_appliedAtlas || menuOpen != g_appliedMenu || layout != g_appliedLayout)
         {
-            resolve(set, menuOpen);
+            resolve(set, menuOpen, map);
+            g_appliedLayout = layout;
             if (set != g_appliedSet)
                 std::fprintf(stderr, "[prompts] %s\n", set == PlayStation ? "PlayStation buttons" : set == Xbox ? "Xbox buttons" : "keyboard and mouse");
             g_appliedSet = set;
@@ -1099,7 +1118,17 @@ namespace vcs::prompts
 
         // prompts -> ok setting= shown= device= pad= expanded= glyphs= buttons= drawn= atlas=WxH
         // prompts expand <ACTION> -> ok <its text for the configuration, tokens as {CTL@ctx}>
+        // prompts spec <foot|vehicle|menu|map> <CTL> -> ok <the glyph shown for it in the set in use (pad:xbox:lt ...)>
         ps2control::addCommand("prompts", [](const std::string &args, ps2control::Reply reply) {
+            if (args.rfind("spec ", 0) == 0)
+            {
+                char where[16] = {}, name[16] = {};
+                if (std::sscanf(args.c_str() + 5, "%15s %15s", where, name) != 2 || ctlByName(name) < 0)
+                    return reply("error usage: prompts spec <foot|vehicle|menu|map> <X|O|T|S|L1|R1|...>");
+                const std::string w = where;
+                const int c = w == "vehicle" ? Vehicle : w == "menu" || w == "map" ? Menu : Foot;
+                return reply("ok " + specFor(effectiveSet(), c, ctlByName(name), w == "map"));
+            }
             if (args.rfind("text ", 0) == 0) // a text key's own text (non-ASCII as ?)
             {
                 std::string s;

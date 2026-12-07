@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 
 namespace vcs::aim
 {
@@ -83,10 +84,28 @@ namespace vcs::aim
             Script,   // the game's own free aim a script started (a car's drive-by mode, the forced free aim on foot): the
                       // dummy is ours, no buttons
             Mounted,  // a gun on a vehicle a script attached him to (Farewell To Arms' helicopter door): its camera is ours
+            Rearm,    // the aim still ours but Vic stood down (after a reload): R1 up a few reports, then R1 + L3 again
         };
         // game thread
         State g_state = State::Idle;
-        int g_wait = 0;               // Entering: frames waited; Released: frames left with R1 up
+        int g_wait = 0;               // Entering: frames waited; Released / Rearm: frames left with R1 up
+        int g_standing = 0;           // Active: frames Vic has stood (state 1) with the gun ready
+        bool g_rearming = false;      // entering again after he stood down: short tries until the game takes it
+        // A reload (the game's, or Modern's X) ends with Vic standing - ped state 1, the gun down - while the free aim's
+        // lock stays: the game raises the gun again only for a new R1. So once he has stood this many frames with the
+        // gun ready, R1 goes up for kRearmFrames and the free aim is entered again (VCS_AIM_REARM=0: as before).
+        // VCS_AIM_REARM=<frames R1 up>,<frames stood first> (0: as before)
+        std::pair<int, int> rearmTuning()
+        {
+            static const std::pair<int, int> t = [] {
+                int up = 2, stand = 3;
+                if (const char *e = std::getenv("VCS_AIM_REARM"); e && *e)
+                    std::sscanf(e, "%d,%d", &up, &stand);
+                return std::pair<int, int>{std::clamp(up, 0, 30), std::clamp(stand, 1, 60)};
+            }();
+            return t;
+        }
+        int rearmFrames() { return rearmTuning().first; }
         constexpr int kRetryFrames = 8;
         uint32_t g_dummy = 0;
         float g_yaw = 0, g_pitch = 0; // the aim from Vic's shoulders: yaw from +x toward +y, pitch up
@@ -188,6 +207,7 @@ namespace vcs::aim
             }
             g_state = State::Idle;
             g_active = false;
+            g_rearming = false;
         }
 
         // Turns the follow camera's view about Vic by `delta` radians (about z): its heading, its source points
@@ -478,6 +498,16 @@ namespace vcs::aim
             if (--g_wait <= 0)
                 g_state = State::Idle; // R1 up until now; the next report enters again
             return out;
+        case State::Rearm:
+            if (--g_wait > 0)
+            {
+                aimAlongCamera(cam);
+                return out; // R1 up
+            }
+            g_state = State::Entering;
+            g_wait = 0;
+            out.r1 = out.l3 = true;
+            return out;
         case State::Held: // a gun in hand again, the button still held: free aim again
         case State::Idle:
         {
@@ -498,20 +528,25 @@ namespace vcs::aim
             const uint32_t target = rd32(ped + kPedTarget);
             if (!(isObject(target) && freeAimBit(ped)))
             {
+                if (std::getenv("VCS_AIM_TRACE"))
+                    std::fprintf(stderr, "[aim] entering %d: state 0x%x target 0x%x bit %d\n", g_wait, rd32(ped + kPedState), target, freeAimBit(ped) ? 1 : 0);
                 // not yet (Vic may still be busy: firing, reloading, changing weapon; sprinting he never gets there).
                 // The game took R1 without L3 and locked on to a ped, or ~20 frames went by: let go a few frames, then
                 // try again. The camera turns as without the button meanwhile; the aim starts where it then looks.
                 aimAlongCamera(cam);
-                out.r1 = !target && ++g_wait < 20;
+                // (after a reload the game takes it once the reload's animation is over: short tries until then)
+                out.r1 = !target && ++g_wait < (g_rearming ? 3 : 20);
                 if (!out.r1)
                 {
-                    g_state = State::Released;
-                    g_wait = kRetryFrames;
+                    g_state = g_rearming ? State::Rearm : State::Released;
+                    g_wait = g_rearming ? rearmFrames() + 1 : kRetryFrames;
                 }
                 return out;
             }
             g_dummy = target;
             g_state = State::Active;
+            g_standing = 0;
+            g_rearming = false;
             g_active = true;
             std::fprintf(stderr, "[aim] free aim on (dummy 0x%x, %d frame(s) after R1 + L3)\n", target, g_wait + 1);
             break;
@@ -524,6 +559,23 @@ namespace vcs::aim
                 g_wait = kRetryFrames;
                 return out;
             }
+            {
+                const int8_t slot = static_cast<int8_t>(g_rdram[(ped + kPedSlot) & kRamMask]);
+                const bool ready = slot >= 0 && slot <= 9 && rd32(ped + kPedWeapons + static_cast<uint32_t>(slot) * 0x1Cu + 4u) == 0;
+                g_standing = rd32(ped + kPedState) == 1u && ready ? g_standing + 1 : 0;
+                if (g_standing >= rearmTuning().second && rearmFrames() > 0)
+                {
+                    std::fprintf(stderr, "[aim] Vic stood down (a reload): aiming again\n");
+                    g_standing = 0;
+                    g_active = false;
+                    g_rearming = true;
+                    g_state = State::Rearm;
+                    g_wait = rearmFrames();
+                    return out;
+                }
+            }
+            break;
+        default:
             break;
         }
         out.camera = true;

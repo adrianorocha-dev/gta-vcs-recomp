@@ -989,6 +989,14 @@ dropped on uploads (lazy render-target patching).
   `PS2X_HW_DUMP_KEY=1` (issue 89: Bandicam's and Steam's key; checked: 0 `[draw]` lines without, 893 with); vcs.exe's
   icon and version information (issue 91: the launcher's icon - since 2026-11-11 its own, the same scene by day in lighter colours -, VERSION through a header only the resource file sees;
   checked: Explorer's details read 0.2.4, "GTA: Vice City Stories PC port").
+- **Modern gamepad controls** (2026-12-07, the user's request; DECISIONS.md, CONTROLS.md "Modern controls",
+  `src/game/vcs_modern.cpp`): Gamepad > Control scheme Modern - LT aim / RT fire, Hybrid lock-on / free aim, a reload
+  with the game's animation, analog pedals through the DualShock 2's pressure mode, A handbrake, Trilogy-style drive-bys,
+  aircraft on the triggers and bumpers, the scopes on the right stick with left-stick zoom, B back in the pause menu,
+  triggers on the map, prompts with Modern's buttons; back grips as buttons and gyro aim (Gamepad page, either scheme);
+  Quit game in the settings menu. `tools/modern_check.py`: 37/37 (Steam Deck, Linux, quick build). Not checked on the
+  hardware by the tool: the gyro's direction and the grips (injected; the Deck's real sensor and grips were seen by SDL:
+  "Steam Deck Controller", 4 paddles, gyro).
 
 ## Milestone 9 - Linux (started 2026-10-30)
 
@@ -1164,6 +1172,9 @@ Python scripts still usable on their own. docs/LAUNCHER.md has the whole of it; 
 | `VCS_GAME_VOLUME=0` | Audio > Music / Sound effects leave the game's own levels alone (no setter hooks, no sync; the reference) |
 | `VCS_CARCAM=0` | the hook on the camera behind a vehicle not installed: the mouse moves the right stick there, as before 2026-11-03; Car camera return does nothing |
 | `VCS_FOOT_WALL=0` | on foot the mouse's turn does not ask the camera's update for the pull-in at walls: the camera stands at a wall's edge while its heading turns on, as before 2026-11-11 |
+| `VCS_MODERN_RELOAD_KICK=<frames>` | Modern's reload: frames the fire button is held for the game's reload animation (3; 0: no animation) |
+| `VCS_AIM_REARM=<up>,<stood>` | free aim after a reload: frames R1 is let up before aiming again (2; 0: Vic stays standing as before), frames he stood first (3) |
+| `VCS_PAD_SCHEME=0/1` | the control scheme for one run (Classic / Modern) |
 | `VCS_FREEAIM=0` | free aim's hooks not installed (CGame::Process, CCamera::Process, the weapons' line test): the game's aiming untouched, the setting does nothing |
 | `VCS_INPUT_MAP=0` | the runtime's fixed built-in key / gamepad mapping instead of the player's bindings (`ps2_pad.cpp`; the reference) |
 | `VCS_VSYNC=0\|1\|2` | Vertical sync for one run: off, on, off with tearing allowed |
